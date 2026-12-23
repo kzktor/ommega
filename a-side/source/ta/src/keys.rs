@@ -789,7 +789,6 @@ impl crate::KeyMintTa {
     ) -> Result<KeyCreationResult, Error> {
         let RemoteKeyGeneration {
             key_params,
-            attestation_key,
             alias,
             request_params,
             ..
