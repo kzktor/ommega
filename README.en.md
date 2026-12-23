@@ -11,8 +11,8 @@ Current version and downloads are on the [Releases](https://github.com/jiyin004-
 | Part | Role | Form | Install |
 |------|------|------|---------|
 | **A side (a-side)** | Request side. A keymint daemon plus an injector intercepts this machine's keystore calls and forwards them to the remote B side | Magisk module (arm64-v8a / armeabi-v7a / x86 / x86_64) | Flash the zip with Magisk / KernelSU |
-| **B side (b-side)** | Provider side. A relay daemon long-polls the server for tasks and hands them to the local hardware TEE, then returns the result | Magisk module (arm64-v8a / x86_64) | Flash the zip with Magisk / KernelSU |
-| **Server** | Relay and scheduling. Task queue, device management, card billing, keybox management, public status page | Standalone binary | Deploy on Linux x86_64 / Windows x86_64 |
+| **B side (b-side)** | Provider side. Long-polls the server, or serves A directly over the LAN with its embedded HTTP endpoint; both run on the local hardware TEE | Magisk module (arm64-v8a / x86_64) | Flash the zip with Magisk / KernelSU |
+| **Server** | Optional relay and scheduling. Task queue, device management, card billing, keybox management, public status page; not needed for LAN direct mode | Standalone binary | Deploy on Linux x86_64 / Windows x86_64 |
 | **B-side app (b-app)** | Management UI for the B side: device status, connection settings | Android APK | Install the APK directly |
 
 ## Features
@@ -26,6 +26,36 @@ Current version and downloads are on the [Releases](https://github.com/jiyin004-
 - **Public device status page**: the server exposes a public page showing which devices are online
 - **Card billing**: card purchase, activation and usage accounting built into the server
 - **Admin backend**: device management, task inspection, keybox upload and automatic refresh
+
+## LAN direct mode (no server)
+
+The B-side daemon embeds a small HTTP server. It serves the A-side `/api/attest`, `/api/sign`, `/api/decrypt` and `/api/soter` endpoints directly on the LAN and runs them against the local hardware TEE. No relay_server, database, card or public network is needed — only A and B on the same LAN.
+
+A fresh B install enables this by default:
+
+```ini
+OMMEGA_RELAY_SERVER=
+OMMEGA_RELAY_LOCAL_BIND=0.0.0.0:10886
+OMMEGA_RELAY_LOCAL_TOKEN=lan-<randomly generated on first boot>
+```
+
+Read the generated token on B:
+
+```sh
+grep '^OMMEGA_RELAY_LOCAL_TOKEN=' /data/adb/ommega-b/conf/relay.conf
+```
+
+It is also visible and editable in the B module WebUI. On A, point the config (`/data/adb/ommega/ommegadata/config` or WebUI) at B's LAN address and use the same token:
+
+```yaml
+url: http://192.168.1.50:10886
+token: lan-<same token as B>
+device_id:
+tls_insecure: true
+remote: on
+```
+
+Check connectivity with `curl http://192.168.1.50:10886/api/ping/` (returns `pong`). Both phones must share the LAN and the router must not isolate clients. Leave `OMMEGA_RELAY_SERVER` empty for LAN-only operation; if it is set with a cloud token, the original cloud polling runs alongside the LAN listener. Changing the listen address or switching between cloud and LAN-only mode needs a relay restart; the token is hot-reloaded. The listener is plain HTTP on the LAN, so change the default token and keep it on a trusted network.
 
 ## Quick start (official online service)
 

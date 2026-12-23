@@ -24,6 +24,9 @@
 //!   OMMEGA_RELAY_BIND_IFACE    outgoing interface: none|auto|always|<ifname> (default auto)
 //!   OMMEGA_RELAY_PATH_PROBE    probe /api/ping/ before each long poll (default true)
 //!   OMMEGA_RELAY_WAKELOCK      hold a wake lock so the system never suspends (default true)
+//!   OMMEGA_RELAY_LOCAL_BIND    optional LAN listen address, e.g. 0.0.0.0:10886;
+//!                              serves the A-side /api/* endpoints directly
+//!   OMMEGA_RELAY_LOCAL_TOKEN   token for the LAN listener (required with LOCAL_BIND)
 //!
 //! Logging is read *before* the rest of the config is validated, so a broken
 //! `relay.conf` still honours its log settings while reporting the error.
@@ -56,6 +59,9 @@ use serde_json::{json, Value};
 use ommegaclient_b::keymaster::attest_proxy::{check_app_id_der, SYSTEM_KEYMINT_STRONGBOX};
 use ommegaclient_b::keymaster::tee_ops::{self, KeyAlgorithm, KeySpec};
 use ommegaclient_b::wakelock;
+
+#[path = "relay_support/local_http.rs"]
+mod local_http;
 
 /// 长轮询一次挂多久（秒）；0 = 短轮询，服务端立即回 204 或任务。
 ///
@@ -202,6 +208,13 @@ struct RelayConfig {
     patchlevel_method: ommegaclient_b::plat::spl_live::Method,
     /// 这些包不跟随（黑名单）；空 = 全都跟。
     patchlevel_skip_pkgs: Vec<String>,
+    /// Optional LAN HTTP listener (`OMMEGA_RELAY_LOCAL_BIND`, e.g.
+    /// `0.0.0.0:10886`). When set, the B-side daemon serves the A-side's
+    /// `/api/*` endpoints directly, so no relay_server is needed.
+    local_bind: String,
+    /// Shared token checked against `X-Relay-Token` on the LAN listener
+    /// (`OMMEGA_RELAY_LOCAL_TOKEN`). Required whenever `local_bind` is set.
+    local_token: String,
 }
 
 impl Default for RelayConfig {
@@ -220,20 +233,49 @@ impl Default for RelayConfig {
             patchlevel_follow_a: false,
             patchlevel_method: ommegaclient_b::plat::spl_live::Method::Prop,
             patchlevel_skip_pkgs: Vec::new(),
+            local_bind: String::new(),
+            local_token: String::new(),
         }
     }
 }
 
 impl RelayConfig {
+    fn cloud_enabled(&self) -> bool {
+        !self.server.is_empty()
+    }
+
+    fn local_enabled(&self) -> bool {
+        !self.local_bind.is_empty()
+    }
+
     fn validate(&self) -> Result<()> {
-        if self.server.is_empty() {
-            return Err(anyhow!("OMMEGA_RELAY_SERVER is empty"));
+        if !self.cloud_enabled() && !self.local_enabled() {
+            return Err(anyhow!(
+                "neither OMMEGA_RELAY_LOCAL_BIND nor OMMEGA_RELAY_SERVER is configured"
+            ));
         }
-        if self.device_id.is_empty() {
-            return Err(anyhow!("OMMEGA_RELAY_DEVICE_ID is empty"));
+        if self.cloud_enabled() {
+            if self.device_id.is_empty() {
+                return Err(anyhow!("OMMEGA_RELAY_DEVICE_ID is empty"));
+            }
+            if self.token.is_empty() {
+                return Err(anyhow!("OMMEGA_RELAY_TOKEN is empty"));
+            }
         }
-        if self.token.is_empty() {
-            return Err(anyhow!("OMMEGA_RELAY_TOKEN is empty"));
+        if self.local_enabled() {
+            if self.local_token.is_empty() {
+                return Err(anyhow!(
+                    "OMMEGA_RELAY_LOCAL_TOKEN is empty while OMMEGA_RELAY_LOCAL_BIND is set"
+                ));
+            }
+            self.local_bind
+                .parse::<std::net::SocketAddr>()
+                .map_err(|e| {
+                    anyhow!(
+                        "OMMEGA_RELAY_LOCAL_BIND is not a valid listen address (got {:?}): {e}",
+                        self.local_bind
+                    )
+                })?;
         }
         Ok(())
     }
@@ -296,17 +338,35 @@ fn load_config_from_file() -> Result<RelayConfig> {
             }
         }
     }
-    parse_cfg(|k| m.get(k).cloned(), "missing in relay.conf")
+    parse_cfg(|k| m.get(k).cloned())
 }
 
-/// 13 个键的解析。取值方式由调用方给：文件分支查 `HashMap`，环境分支查 `std::env`。
-/// 键名和默认值两边必须逐字一致，只有「缺键」时报错的尾巴由 `missing` 补。
-fn parse_cfg(lookup: impl Fn(&str) -> Option<String>, missing: &str) -> Result<RelayConfig> {
-    let required =
-        |key: &str| -> Result<String> { lookup(key).with_context(|| format!("{key} {missing}")) };
-    let server = required("OMMEGA_RELAY_SERVER")?;
-    let device_id = required("OMMEGA_RELAY_DEVICE_ID")?;
-    let token = required("OMMEGA_RELAY_TOKEN")?;
+/// Parse all relay keys. The lookup is `HashMap` for the file and `std::env`
+/// for the environment fallback; both must use the same key names and defaults.
+fn parse_cfg(lookup: impl Fn(&str) -> Option<String>) -> Result<RelayConfig> {
+    // The cloud and LAN modes are independently optional.  Existing installs
+    // have all three cloud keys; a LAN-only config leaves SERVER empty and sets
+    // LOCAL_BIND + LOCAL_TOKEN instead.  validate() enforces the combination.
+    let server = lookup("OMMEGA_RELAY_SERVER")
+        .unwrap_or_default()
+        .trim_end_matches('/')
+        .to_string();
+    let device_id = lookup("OMMEGA_RELAY_DEVICE_ID")
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    let token = lookup("OMMEGA_RELAY_TOKEN")
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    let local_bind = lookup("OMMEGA_RELAY_LOCAL_BIND")
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    let local_token = lookup("OMMEGA_RELAY_LOCAL_TOKEN")
+        .unwrap_or_default()
+        .trim()
+        .to_string();
     let machine_id = lookup("OMMEGA_RELAY_MACHINE_ID").unwrap_or_default();
     let soter_allow_mutation =
         lookup("OMMEGA_RELAY_SOTER_MUTATION").is_some_and(|v| parse_bool(&v));
@@ -340,7 +400,6 @@ fn parse_cfg(lookup: impl Fn(&str) -> Option<String>, missing: &str) -> Result<R
                 .collect::<Vec<String>>()
         })
         .unwrap_or_default();
-    let server = server.trim_end_matches('/').to_string();
     Ok(RelayConfig {
         server,
         device_id,
@@ -355,6 +414,8 @@ fn parse_cfg(lookup: impl Fn(&str) -> Option<String>, missing: &str) -> Result<R
         patchlevel_follow_a,
         patchlevel_method,
         patchlevel_skip_pkgs,
+        local_bind,
+        local_token,
     })
 }
 
@@ -433,7 +494,7 @@ fn load_config() -> Result<(RelayConfig, &'static str)> {
         cfg.validate()?;
         return Ok((cfg, "file"));
     }
-    let cfg = parse_cfg(env, "not set and relay.conf unreadable")?;
+    let cfg = parse_cfg(env)?;
     cfg.validate()?;
     Ok((cfg, "env"))
 }
@@ -1469,18 +1530,115 @@ fn main() {
     // We drive the real hardware keymint (a binder HAL) directly, so a binder
     // process state must be up before we start serving tasks.
     let _ = rsbinder::ProcessState::init_default();
-    {
-        let g = shared.read().map(|g| g.clone()).unwrap_or_default();
-        log::info!(
-            "relay daemon starting (config from {source}) server={} device={} machine={}",
-            g.server,
-            g.device_id,
-            g.machine_id
-        );
-    }
-    update_module_status("Ommega Attestation Relay Module ✅ 运行中");
     // Reload persisted TEE sessions so aliases from before a relay restart stay
     // usable (key blobs are self-contained and still valid for begin/finish).
     ommegaclient_b::keymaster::tee_ops::load_all_sessions();
-    run_loop(shared);
+
+    let (cloud_enabled, local_enabled) = {
+        let g = shared.read().map(|g| g.clone()).unwrap_or_default();
+        log::info!(
+            "relay daemon starting (config from {source}) cloud={} server={} device={} machine={} local_bind={}",
+            g.cloud_enabled(),
+            g.server,
+            g.device_id,
+            g.machine_id,
+            g.local_bind
+        );
+        (g.cloud_enabled(), g.local_enabled())
+    };
+
+    // Optional in-process LAN server.  Bind before reporting "running" so a
+    // port conflict is visible and a LAN-only config does not pretend to work.
+    let local_server = if local_enabled {
+        match local_http::spawn(shared.clone()) {
+            Ok(handle) => Some(handle),
+            Err(e) => {
+                log::error!("local relay HTTP server failed to start: {e:#}");
+                if !cloud_enabled {
+                    update_module_status("Ommega Attestation Relay Module ❌ 启动失败");
+                    std::process::exit(1);
+                }
+                log::warn!("continuing with cloud relay only");
+                None
+            }
+        }
+    } else {
+        None
+    };
+    if !cloud_enabled && local_server.is_none() {
+        log::error!("no relay mode is active (cloud disabled and local server not running)");
+        update_module_status("Ommega Attestation Relay Module ❌ 启动失败");
+        std::process::exit(1);
+    }
+
+    update_module_status("Ommega Attestation Relay Module ✅ 运行中");
+    if cloud_enabled {
+        run_loop(shared);
+    } else if let Some(handle) = local_server {
+        // LAN-only mode: the accept thread is the service.  Keep main alive by
+        // joining it, without a cloud polling loop or watchdog.
+        if let Err(e) = handle.join() {
+            log::error!("local relay HTTP server thread exited unexpectedly: {e:?}");
+            update_module_status("Ommega Attestation Relay Module ❌ 启动失败");
+            std::process::exit(1);
+        }
+    }
+}
+
+#[cfg(test)]
+mod config_tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    fn parse(pairs: &[(&str, &str)]) -> Result<RelayConfig> {
+        let map: HashMap<String, String> = pairs
+            .iter()
+            .map(|(key, value)| ((*key).to_string(), (*value).to_string()))
+            .collect();
+        parse_cfg(|key| map.get(key).cloned())
+    }
+
+    #[test]
+    fn lan_only_config_needs_no_cloud_server() {
+        let cfg = parse(&[
+            ("OMMEGA_RELAY_LOCAL_BIND", "0.0.0.0:10886"),
+            ("OMMEGA_RELAY_LOCAL_TOKEN", "lan-test-token"),
+        ])
+        .unwrap();
+        assert!(cfg.local_enabled());
+        assert!(!cfg.cloud_enabled());
+        cfg.validate().unwrap();
+    }
+
+    #[test]
+    fn cloud_config_still_requires_its_credentials() {
+        let cfg = parse(&[
+            ("OMMEGA_RELAY_SERVER", "http://127.0.0.1:8443"),
+            ("OMMEGA_RELAY_DEVICE_ID", "device-b-1"),
+        ])
+        .unwrap();
+        assert!(cfg.cloud_enabled());
+        assert!(cfg.validate().is_err());
+    }
+
+    #[test]
+    fn a_mode_must_be_selected() {
+        let cfg = parse(&[]).unwrap();
+        assert!(!cfg.cloud_enabled());
+        assert!(!cfg.local_enabled());
+        assert!(cfg.validate().is_err());
+    }
+
+    #[test]
+    fn local_listener_requires_token_and_valid_address() {
+        let no_token = parse(&[("OMMEGA_RELAY_LOCAL_BIND", "0.0.0.0:10886")]).unwrap();
+        assert!(no_token.validate().is_err());
+
+        let bad_addr = parse(&[
+            ("OMMEGA_RELAY_LOCAL_BIND", "not-an-address"),
+            ("OMMEGA_RELAY_LOCAL_TOKEN", "t"),
+        ])
+        .unwrap();
+        assert!(bad_addr.validate().is_err());
+    }
 }

@@ -257,6 +257,47 @@ var I18N = {
 
 
 
+/* LAN direct-mode labels.  Languages without their own entries fall back to
+   zh-CN through t(), so only these three tables need to be extended. */
+(function(){
+  var extra = {
+    "zh-CN": {
+      "f.LOCAL_BIND": "局域网监听地址",
+      "f.LOCAL_BIND.hint": "填 0.0.0.0:10886 即由本机直接处理 A 端请求，不需要服务器；留空关闭。修改监听地址后需重启 relay。",
+      "f.LOCAL_TOKEN": "局域网令牌",
+      "f.LOCAL_TOKEN.hint": "A 端 config 的 token 填同一个值；请求头 X-Relay-Token 校验。",
+      "f.SERVER.hint": "云端中继的基础 URL；只用局域网直连时留空",
+      "toast.endpointMissing": "服务器地址和局域网监听地址至少填一个",
+      "toast.localTokenMissing": "开启局域网监听时必须填写局域网令牌",
+      "save.hint": "保存后会自动 touch restart.all，relay 立即重新读取配置；改动局域网监听地址或切换云端/局域网模式后还需要重启 relay"
+    },
+    "zh-TW": {
+      "f.LOCAL_BIND": "區域網路監聽位址",
+      "f.LOCAL_BIND.hint": "填 0.0.0.0:10886 即由本機直接處理 A 端請求，不需要伺服器；留空關閉。修改監聽位址後需重新啟動 relay。",
+      "f.LOCAL_TOKEN": "區域網路權杖",
+      "f.LOCAL_TOKEN.hint": "A 端 config 的 token 填同一個值；請求標頭 X-Relay-Token 驗證。",
+      "f.SERVER.hint": "雲端中繼的基礎 URL；只用區域網路直連時留空",
+      "toast.endpointMissing": "伺服器位址和區域網路監聽位址至少填一個",
+      "toast.localTokenMissing": "開啟區域網路監聽時必須填寫區域網路權杖",
+      "save.hint": "儲存後會自動 touch restart.all，relay 立即重新讀取設定；改動區域網路監聽位址或切換雲端/區域網路模式後還需要重新啟動 relay"
+    },
+    "en": {
+      "f.LOCAL_BIND": "LAN listen address",
+      "f.LOCAL_BIND.hint": "Set 0.0.0.0:10886 to serve A-side requests directly from this device, with no server; leave empty to disable. Restart relay after changing this address.",
+      "f.LOCAL_TOKEN": "LAN token",
+      "f.LOCAL_TOKEN.hint": "Set the A-side config token to the same value; checked via X-Relay-Token.",
+      "f.SERVER.hint": "Base URL of the cloud relay; leave empty for LAN-only operation",
+      "toast.endpointMissing": "Set either the server address or the LAN listen address",
+      "toast.localTokenMissing": "Set a LAN token when the LAN listener is enabled",
+      "save.hint": "Saving touches restart.all and the relay re-reads the configuration at once; changing the LAN listen address or switching cloud/LAN mode also needs a relay restart"
+    }
+  };
+  Object.keys(extra).forEach(function(code){
+    if (!I18N[code]) return;
+    Object.keys(extra[code]).forEach(function(key){ I18N[code][key] = extra[code][key]; });
+  });
+})();
+
 var LANG = "zh-CN";
 function t(key, vars){
   var table = I18N[LANG] || I18N["zh-CN"];
@@ -326,6 +367,8 @@ var FIELDS = [
   {key:"DEVICE_ID",   type:"text", group:"server"},
   {key:"MACHINE_ID",  type:"text", group:"server"},
   {key:"TOKEN",       type:"text", group:"server"},
+  {key:"LOCAL_BIND",  type:"text", group:"server"},
+  {key:"LOCAL_TOKEN", type:"text", group:"server"},
   {key:"LOG_ENABLED", type:"bool", group:"log"},
   {key:"LOG_LEVEL",   type:"enum", group:"log", options:LEVELS},
   {key:"LOGCAT_ENABLED", type:"bool", group:"log"},
@@ -348,7 +391,6 @@ var DEFAULTS = {
   PATCHLEVEL_FOLLOW_A: false, PATCHLEVEL_METHOD: "prop"
 };
 var MANAGED = FIELDS.map(envOf);
-var REQUIRED = ["SERVER", "DEVICE_ID", "TOKEN"];
 
 var curText = "";
 var curMap  = {};
@@ -443,6 +485,12 @@ function render(){
       sw.onclick = function(){
         sw.setAttribute("aria-checked", sw.getAttribute("aria-checked") === "true" ? "false" : "true");
         dirty = true;
+        /* 补丁日期跟随是一个即时开关：点一下就必须落盘。之前它和普通表单
+           一样要再点「保存并生效」，用户切回页面时 refreshFromDisk() 会把
+           未保存的 true 重新读回 false，看起来就是“打开就关闭”。 */
+        if (f.key === "PATCHLEVEL_FOLLOW_A"){
+          save().catch(function(e){ toast(t("toast.saveFail", {msg: e.message}), true); });
+        }
       };
       row.appendChild(sw);
     } else if (f.type === "enum"){
@@ -482,7 +530,9 @@ function collect(keepEmpty){
     } else {
       v = document.querySelector('input[data-key="' + f.key + '"]').value.trim();
     }
-    if (v === "" && !keepEmpty) return;   // 空的文本项默认不收，merge 会保留原行
+    /* Endpoint fields must be clearable: clearing SERVER switches a LAN-only
+       config to local-only, and clearing LOCAL_BIND disables the listener. */
+    if (v === "" && !keepEmpty && ["SERVER", "LOCAL_BIND", "LOCAL_TOKEN"].indexOf(f.key) < 0) return;
     vals[envOf(f)] = v;
   });
   return vals;
@@ -548,12 +598,20 @@ async function openStatus(){
 }
 async function save(){
   var vals = collect();
-  var missing = REQUIRED.filter(function(k){ return !((PREFIX + k) in vals); });
-  if (missing.length){ toast(t("toast.saveFail", {msg: missing.map(function(k){ return t("f." + k); }).join(", ")}), true); return; }
-  var conc = envOf(FIELDS.filter(function(f){ return f.key === "CONCURRENCY"; })[0]);
-  var n = parseInt(vals[conc], 10);
-  if (conc in vals && !(n >= 1 && n <= 4)){ toast(t("toast.concurrencyBad"), true); return; }
   var text = merge(curText, vals);
+  var merged = parseConf(text);
+  var server = (merged[PREFIX + "SERVER"] || "").trim();
+  var localBind = (merged[PREFIX + "LOCAL_BIND"] || "").trim();
+  var localToken = (merged[PREFIX + "LOCAL_TOKEN"] || "").trim();
+  if (!server && !localBind){ toast(t("toast.endpointMissing"), true); return; }
+  if (server){
+    var missing = ["DEVICE_ID", "TOKEN"].filter(function(k){ return !(merged[PREFIX + k] || "").trim(); });
+    if (missing.length){ toast(t("toast.saveFail", {msg: missing.map(function(k){ return t("f." + k); }).join(", ")}), true); return; }
+  }
+  if (localBind && !localToken){ toast(t("toast.localTokenMissing"), true); return; }
+  var conc = envOf(FIELDS.filter(function(f){ return f.key === "CONCURRENCY"; })[0]);
+  var n = parseInt(merged[conc], 10);
+  if ((merged[conc] || "") !== "" && !(n >= 1 && n <= 4)){ toast(t("toast.concurrencyBad"), true); return; }
   var r = await exec("mkdir -p " + STATE + " && printf '%s' '" + b64(text) + "' | base64 -d > " + CONF +
                      " && chmod 0600 " + CONF + " && touch " + STATE + "/run/restart.all");
   if (r.errno !== 0){ toast(t("toast.saveFail", {msg: r.stderr || r.errno}), true); return; }

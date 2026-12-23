@@ -23,7 +23,9 @@ except ModuleNotFoundError:
 
 
 REPO_ROOT = Path(__file__).resolve().parent
-TARGET_ROOT = REPO_ROOT / "target"
+# Respect Cargo's standard target-dir override so the packager can find binaries
+# built into a short path on systems where the default checkout path is awkward.
+TARGET_ROOT = Path(os.environ.get("CARGO_TARGET_DIR") or (REPO_ROOT / "target"))
 
 # 版本号唯一来源：仓库根的 VERSION（三端同号，b-app 跟 B 端一起走）。
 VERSION_FILE = REPO_ROOT.parent.parent / "VERSION"

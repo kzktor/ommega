@@ -107,6 +107,29 @@ if [ -f "$TARGET_RELAY_CONFIG" ]; then
     fi
   fi
 
+  # LAN listener token: fresh installs start with the <lan-token> placeholder.
+  # Generate it from system entropy so every device gets a distinct secret.
+  # The user copies it to the A-side `token` field; it is shown in the WebUI.
+  cur_local_token=$(sed -n 's/^OMMEGA_RELAY_LOCAL_TOKEN=//p' "$TARGET_RELAY_CONFIG")
+  if [ -z "$cur_local_token" ] || [ "$cur_local_token" = "<lan-token>" ]; then
+    lan_hex=
+    if entropy=$(od -An -N16 -tx1 /dev/urandom 2>/dev/null); then
+      lan_hex=$(printf '%s' "$entropy" | tr -d '[:space:]')
+    fi
+    case "$lan_hex" in
+      *[!0-9a-f]*|'') lan_hex= ;;
+    esac
+    if [ "${#lan_hex}" -eq 32 ]; then
+      if grep -q '^OMMEGA_RELAY_LOCAL_TOKEN=' "$TARGET_RELAY_CONFIG"; then
+        sed -i "s/^OMMEGA_RELAY_LOCAL_TOKEN=.*/OMMEGA_RELAY_LOCAL_TOKEN=lan-$lan_hex/" "$TARGET_RELAY_CONFIG"
+      else
+        printf '\nOMMEGA_RELAY_LOCAL_TOKEN=lan-%s\n' "$lan_hex" >> "$TARGET_RELAY_CONFIG"
+      fi
+    else
+      printf '%s\n' 'ommega: LAN token generation failed: 128-bit entropy unavailable; set OMMEGA_RELAY_LOCAL_TOKEN manually' >&2
+    fi
+  fi
+
   cur_machine_id=$(sed -n 's/^OMMEGA_RELAY_MACHINE_ID=//p' "$TARGET_RELAY_CONFIG")
   if [ -z "$cur_machine_id" ] || [ "$cur_machine_id" = "<device-model>" ]; then
     model=$(getprop ro.product.model 2>/dev/null)

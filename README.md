@@ -11,8 +11,8 @@ Ommega 是一个三端远程 TEE 认证系统：A 端是服务请求端，B 端�
 | 端 | 角色 | 形态 | 安装方式 |
 |----|------|------|----------|
 | **A 端（a-side）** | 服务请求端。keymint 守护进程 + inject 注入器拦截本机 keystore 调用，转发到远程 B 端 | Magisk 模块（arm64-v8a / armeabi-v7a / x86 / x86_64） | Magisk / KernelSU 刷入 zip |
-| **B 端（b-side）** | 服务提供端。relay 守护进程长轮询 server 领任务，交给本机硬件 TEE 执行后回传 | Magisk 模块（arm64-v8a / x86_64） | Magisk / KernelSU 刷入 zip |
-| **服务端（server）** | 中转与调度中心。任务队列、设备管理、卡片计费、密钥盒管理、在线状态页 | 独立二进制 | Linux x86_64 / Windows x86_64 部署 |
+| **B 端（b-side）** | 服务提供端。可长轮询 server 领任务，也可内置 HTTP 在局域网直接服务 A 端；都交给本机硬件 TEE 执行 | Magisk 模块（arm64-v8a / x86_64） | Magisk / KernelSU 刷入 zip |
+| **服务端（server）** | 可选的中转与调度中心。任务队列、设备管理、卡片计费、密钥盒管理、在线状态页；局域网直连模式不需要 | 独立二进制 | Linux x86_64 / Windows x86_64 部署 |
 | **B 端 App（b-app）** | B 端的配套管理界面，看设备状态、配连接参数 | Android APK | 直接安装 APK |
 
 ## 主要功能
@@ -26,6 +26,49 @@ Ommega 是一个三端远程 TEE 认证系统：A 端是服务请求端，B 端�
 - **在线设备状态页**：server 提供公开的设备在线状态展示界面
 - **卡片计费体系**：server 内置卡片购买、激活与用量管理
 - **管理后台**：设备管理、任务查看、密钥盒上传与自动刷新
+
+## 局域网直连（无需服务端）
+
+B 端内置了轻量 HTTP 服务，直接监听局域网并把 A 端的 `/api/attest`、`/api/sign`、`/api/decrypt`、`/api/soter` 请求交给本机真实 TEE 执行。**不需要 relay_server、数据库、购卡或公网连接**；A、B 两台设备在同一局域网即可。
+
+B 端（有锁、带真实 TEE 的设备）首次安装后会默认启用：
+
+```ini
+OMMEGA_RELAY_SERVER=
+OMMEGA_RELAY_LOCAL_BIND=0.0.0.0:10886
+OMMEGA_RELAY_LOCAL_TOKEN=lan-<首次开机随机生成>
+```
+
+查看 B 端生成的令牌：
+
+```sh
+grep '^OMMEGA_RELAY_LOCAL_TOKEN=' /data/adb/ommega-b/conf/relay.conf
+```
+
+也可以在 B 端模块的 WebUI「接入」分组里看到并修改。A 端配置（`/data/adb/ommega/ommegadata/config` 或 WebUI）改为 B 的局域网 IP 和同一个令牌：
+
+```yaml
+url: http://192.168.1.50:10886
+token: lan-<与 B 端相同>
+device_id:
+tls_insecure: true
+remote: on
+```
+
+验证（在 A 端或同一局域网的电脑上）：
+
+```sh
+curl http://192.168.1.50:10886/api/ping/
+# pong
+```
+
+注意：
+
+- 两台设备必须在同一个局域网，路由器需关闭 AP 隔离/访客网络隔离；B 端熄屏后靠模块的 wakelock 保持服务。
+- B 端若同时填写 `OMMEGA_RELAY_SERVER` 和云端令牌，会同时保留原云端轮询；只做局域网时把 `SERVER` 留空。
+- `/api/agree` 在真机上本来就不支持，A 端会自动回落本地，行为与云端物理模式一致。
+- 从旧版升级会自动补上 `LOCAL_BIND` 并生成 `LOCAL_TOKEN`，原有云端配置保留；要完全脱离云端，把 `SERVER` 和云端 `TOKEN` 清空后重启 relay。
+- 监听地址只在 relay 启动时读取；修改监听地址或切换云端/局域网模式后需要重启 relay；令牌每次请求实时读取。局域网内使用明文 HTTP，请改掉默认令牌并只在自己信任的局域网开放。
 
 ## 快速使用（官方在线服务）
 

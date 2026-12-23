@@ -66,6 +66,28 @@ OMMEGA_RELAY_LOGCAT_LEVEL=info
 touch /data/adb/ommega/restart.all
 ```
 
+## LAN direct mode (no relay_server)
+
+The B binary embeds a small HTTP server:
+
+```ini
+OMMEGA_RELAY_SERVER=
+OMMEGA_RELAY_LOCAL_BIND=0.0.0.0:10886
+OMMEGA_RELAY_LOCAL_TOKEN=lan-use-the-same-token-on-A
+```
+
+After a relay restart, B listens on LAN port `10886` and serves the A-side
+`/api/attest`, `/api/sign`, `/api/decrypt`, `/api/soter`, `/api/ping` and
+`/api/health` endpoints in-process with the real TEE handlers. Set A's `url` to
+`http://<B-LAN-IP>:10886` and `token` to the same value; leave A's `device_id`
+empty. No external server, database or internet connection is required.
+
+Authentication uses `X-Relay-Token` (`/api/ping` is anonymous). Limits are 2 MiB
+per request body and 32 concurrent connections; SOTER requests are serialised
+per B device. The listen address is read at startup (restart relay to change
+it); the token is hot-reloaded. Leave `OMMEGA_RELAY_SERVER` empty to disable
+cloud polling entirely; setting both keeps cloud + LAN running together.
+
 ## Relay daemon
 
 The module ships one daemon, `relay`. It is started directly by

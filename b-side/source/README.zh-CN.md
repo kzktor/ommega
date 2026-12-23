@@ -57,6 +57,27 @@ OMMEGA_RELAY_LOGCAT_LEVEL=info
 touch /data/adb/ommega/restart.all
 ```
 
+## 局域网直连（不需要 relay_server）
+
+B 端二进制里内置了一个轻量 HTTP 服务。配置：
+
+```ini
+OMMEGA_RELAY_SERVER=
+OMMEGA_RELAY_LOCAL_BIND=0.0.0.0:10886
+OMMEGA_RELAY_LOCAL_TOKEN=lan-你在A端也要填的令牌
+```
+
+重启 relay 后，B 端会在局域网监听 `10886`，直接处理 A 端的
+`/api/attest`、`/api/sign`、`/api/decrypt`、`/api/soter`（以及
+`/api/ping`、`/api/health`），使用同一套真 TEE 处理函数，不需要外部服务器、
+数据库或联网。A 端配置把 `url` 指向 `http://<B的局域网IP>:10886`、`token`
+填同一个 `LAN_TOKEN` 即可；`device_id` 留空。
+
+鉴权用 `X-Relay-Token`，`/api/ping/` 保持匿名。请求体上限 2 MiB，最多 32 个
+并发连接，同一台 B 的 SOTER 请求串行执行。监听地址只在启动时读取；改监听地址或
+切换云端/局域网模式都要重启 relay，令牌热重载。`OMMEGA_RELAY_SERVER` 留空即完全
+关闭云端轮询；同时填云端和局域网配置则两种模式并存。
+
 ## 中继守护
 
 模块只带一个守护：`relay`，由 `service.sh` 直接启动（先杀掉残留实例，再起一个新的）。
