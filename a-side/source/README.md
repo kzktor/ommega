@@ -15,8 +15,9 @@ relay_server.
   attestation chains, like a regular keystore spoofer.
 - **Remote mode** (`remote: true`): attestation (tag 709) is minted by the
   B-side real hardware TEE via the relay_server. Sign/decrypt for remote keys
-  are forwarded too. Falls back to local when the relay is unreachable
-  (`fallback_local`).
+  are forwarded too. When the relay is unreachable the request fails with an
+  error instead of silently falling back to the local software keybox, so a
+  chain with the wrong B-side identity is never minted.
 
 ## Built-in PIF and local RKP issuance
 
@@ -53,7 +54,6 @@ module's own `ommega-inject` one-shot commands:
    device_id: <b-side-device-id>
    token: <relay-token>
    remote: true
-   local_hw: true
    tls_insecure: true
    debug_logging: false
    ```

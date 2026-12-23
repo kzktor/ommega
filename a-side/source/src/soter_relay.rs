@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use kmr_common::soter_relay::{self, Outcome};
 use serde_json::Value;
 
-use crate::remote::{fallback_local, soter_remote_enabled, RemoteRelay};
+use crate::remote::{soter_remote_enabled, RemoteRelay};
 
 /// 一笔 SOTER 调用的去处，`request` 是 payload 拼好的 JSON（`{"op":..,"uid":..}`）。
 ///
@@ -383,17 +383,12 @@ fn with_caller_pkg(mut value: Value) -> Value {
     value
 }
 
-/// 远程没给出答案时：`fallback_local` 为真就本地自签，否则放给真 HAL。
+/// 远程没给出答案时不再本地自签：放给真 HAL 回答。
 fn no_remote_answer(op: &str, reason: &str) -> Vec<u8> {
-    if fallback_local() {
-        log::warn!("event=soter relay op={op} {reason}; falling back to the local backend");
-        Outcome::Local.encode()
-    } else {
-        log::warn!(
-            "event=soter relay op={op} {reason}; no local fallback configured, letting the real HAL answer"
-        );
-        Outcome::Passthrough.encode()
-    }
+    log::warn!(
+        "event=soter relay op={op} {reason}; local fallback is disabled, letting the real HAL answer"
+    );
+    Outcome::Passthrough.encode()
 }
 
 /// 答复里实际带了多少字节的 out 参数。只为日志好看（远程答了「有」还是「空」一眼能分开），

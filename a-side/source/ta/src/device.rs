@@ -362,12 +362,6 @@ pub trait RemoteBackend: Send {
 
     /// Indicate whether the remote backend is currently enabled.
     fn enabled(&self) -> bool;
-
-    /// Whether the TA may fall back to the local software keybox when the
-    /// remote is unavailable.  Defaults to `true`.
-    fn fallback_local(&self) -> bool {
-        true
-    }
 }
 
 /// Retrieval of attestation certificate signing information.  The caller is expected to drop key

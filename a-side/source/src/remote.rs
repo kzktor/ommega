@@ -1388,19 +1388,6 @@ pub fn soter_remote_enabled() -> bool {
     }
 }
 
-/// Convenience: `true` if the remote chain may fall back to local processing.
-///
-/// The flat A-side config spells this `local_hw` (`RemoteConfig::fallback_local`
-/// is what the WebUI writes under that name); a lock poisoned by another thread
-/// means we cannot tell, and the legacy client-a behaviour always fell back, so
-/// answer `true`.
-pub fn fallback_local() -> bool {
-    match config::config().read() {
-        Ok(g) => g.remote.fallback_local,
-        Err(_) => true,
-    }
-}
-
 // ── 认证绑定 key 的落点策略 ────────────────────────────────────────────
 
 /// 中继 `/api/health/` 报的 `auth_bound` 缓存多久。这是运维在控制台改的策略，
@@ -1705,10 +1692,6 @@ impl kmr_ta::device::RemoteBackend for RemoteRelayBackend {
 
     fn enabled(&self) -> bool {
         remote_enabled()
-    }
-
-    fn fallback_local(&self) -> bool {
-        fallback_local()
     }
 }
 

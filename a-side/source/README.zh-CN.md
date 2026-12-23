@@ -11,8 +11,8 @@ relay_server 转发到 B 端的真实硬件 TEE 执行。
 - **本地模式**（`remote: false`）：用随包附带的软件 keybox 生成认证链，跟一般的
   keystore 伪造模块一样。
 - **远程模式**（`remote: true`）：attestation（tag 709）由 B 端真实硬件 TEE 经
-  relay_server 生成；远程密钥的 sign / decrypt 同样转发。中继不可达时回落到本地
-  （`fallback_local`）。
+  relay_server 生成；远程密钥的 sign / decrypt 同样转发。中继不可达时直接返回错误，
+  不会自动回落到本地软件 keybox，避免静默签出与 B 端身份不一致的证书。
 
 ## 内置 PIF 与本机 RKP 签发
 
@@ -42,7 +42,6 @@ WebUI 的「设置」里多了两项（都走模块内的 `ommega-inject` 一次
    device_id: <b-side-device-id>
    token: <relay-token>
    remote: true
-   local_hw: true
    tls_insecure: true
    debug_logging: false
    ```

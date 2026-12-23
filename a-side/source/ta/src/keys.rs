@@ -50,7 +50,6 @@ pub enum PreparedKeyGeneration {
 /// Owns the inputs to the relay call so KeyMint can release its TA lock while waiting.
 pub struct RemoteKeyGeneration {
     key_params: Vec<KeyParam>,
-    original_param_count: usize,
     attestation_key: Option<AttestationKey>,
     alias: String,
     cert_serial: Option<Vec<u8>>,
@@ -555,7 +554,6 @@ impl crate::KeyMintTa {
                 .map(PreparedKeyGeneration::Complete);
         }
 
-        let original_param_count = params.len();
         if auto_challenge {
             if !has_app_id {
                 params.push(KeyParam::AttestationApplicationId(vec![0x30, 0x00]));
@@ -566,7 +564,6 @@ impl crate::KeyMintTa {
         }
         let pending = self.prepare_remote_key_generation(
             params,
-            original_param_count,
             attestation_key,
             remote_issuer,
             auto_challenge,
@@ -739,7 +736,6 @@ impl crate::KeyMintTa {
     fn prepare_remote_key_generation(
         &mut self,
         params: Vec<KeyParam>,
-        original_param_count: usize,
         attestation_key: Option<AttestationKey>,
         remote_issuer: Option<device::RemoteAttestationKey>,
         synthetic_challenge: bool,
@@ -777,7 +773,6 @@ impl crate::KeyMintTa {
 
         Ok(RemoteKeyGeneration {
             key_params: params,
-            original_param_count,
             attestation_key,
             alias,
             cert_serial: effective_serial,
@@ -785,7 +780,8 @@ impl crate::KeyMintTa {
         })
     }
 
-    /// Build the key blob after the relay has answered, or apply the local fallback policy.
+    /// Build the key blob after the relay has answered.  Remote mode is strict:
+    /// an unavailable relay is an error, never a silent local mint.
     pub fn complete_remote_key_generation(
         &mut self,
         pending: RemoteKeyGeneration,
@@ -793,21 +789,16 @@ impl crate::KeyMintTa {
     ) -> Result<KeyCreationResult, Error> {
         let RemoteKeyGeneration {
             key_params,
-            original_param_count,
             attestation_key,
             alias,
             request_params,
             ..
         } = pending;
         let Some((chain, born_on)) = response else {
-            if !self.dev.remote.as_ref().is_some_and(|r| r.fallback_local()) {
-                return Err(km_err!(
-                    UnknownError,
-                    "remote attest unavailable and fallback disabled"
-                ));
-            }
-            log::warn!("remote attest unavailable; minting locally with the local keybox");
-            return self.generate_key_locally(&key_params[..original_param_count], attestation_key);
+            return Err(km_err!(
+                UnknownError,
+                "remote attest unavailable; local fallback is disabled"
+            ));
         };
         if chain.is_empty() {
             return Err(km_err!(

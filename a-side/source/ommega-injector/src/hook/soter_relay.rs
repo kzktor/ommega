@@ -1,6 +1,6 @@
 //! A 端 SOTER 接替转发的客户端半边：把 HAL 调用交给 daemon，把它的结论翻成本地 `Answer`。
 //!
-//! 开关（WebUI 的「是否远程」/ `local_hw`）由 daemon 读：宿主是 uid 1000，打不开 0770 的
+//! 开关（WebUI 的「是否远程」）由 daemon 读：宿主是 uid 1000，打不开 0770 的
 //! keystore 目录。这里只认 daemon 回的三种结论，blob 布局见 `kmr_common::soter_relay`。
 //!
 //! 拿不到结论（老版本 daemon、daemon 挂了、形状不认识）一律退回本地自签，绝不能让宿主

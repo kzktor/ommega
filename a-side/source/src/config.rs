@@ -807,14 +807,10 @@ fn load_clienta_remote_override() -> Option<RemoteConfig> {
         Some("1" | "true" | "yes" | "on")
     );
 
-    // WebUI 的「远程不通就退回本地」开关，落盘写 `local_hw`（老配置写
-    // `local_depend_hardware`），缺省 true，对应 `remote.fallback_local`。
-    let fallback_local = !matches!(
-        get(&["local_hw", "local_depend_hardware"])
-            .map(|v| v.to_lowercase())
-            .as_deref(),
-        Some("0" | "false" | "no" | "off")
-    );
+    // Remote mode no longer falls back to the local software keybox. A remote
+    // failure is returned as an error instead of silently minting a local
+    // chain that no longer matches the B-side hardware identity. The legacy
+    // `local_hw` / `local_depend_hardware` keys are intentionally ignored.
 
     // SOTER uid 替身映射（`soter_uid_map: 10490=10373`）。不解析成结构：这里只负责把
     // 原串交给 `soter_relay`，解析和单测都在那边，免得两处对格式的理解跑偏。
@@ -834,7 +830,6 @@ fn load_clienta_remote_override() -> Option<RemoteConfig> {
         token,
         device_id,
         tls_insecure,
-        fallback_local,
         debug_logging,
         hide_strongbox,
         soter_hide,
@@ -873,8 +868,8 @@ impl Default for ConfigFile {
 
 /// Remote TEE relay configuration (A-side). When `enabled` is true, attestation (tag 709)
 /// is minted by the B-side real TEE through the relay_server, and sign/decrypt for remote
-/// keys is forwarded to it. When the remote is unreachable, `fallback_local` decides whether
-/// to fall back to the local keybox.
+/// keys is forwarded to it. A remote failure is surfaced as an error; remote mode never
+/// switches to the local software keybox behind the caller's back.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RemoteConfig {
@@ -891,8 +886,6 @@ pub struct RemoteConfig {
     pub device_id: String,
     /// Accept self-signed TLS certificates, controlled by the flat `tls_insecure` flag.
     pub tls_insecure: bool,
-    /// Fall back to local software keybox attestation when the remote is unreachable.
-    pub fallback_local: bool,
     /// Extra remote-relay diagnostic logging (`debug_logging` / `debug` /
     /// `verbose` in `/data/adb/ommega/config`, client-a semantics).
     #[serde(default)]
@@ -933,7 +926,6 @@ impl Default for RemoteConfig {
             device_id: String::new(),
             // 缺省不校验证书链；要钉 CA 就设 `tls_insecure = false`。
             tls_insecure: true,
-            fallback_local: true,
             debug_logging: false,
             hide_strongbox: false,
             soter_hide: false,
