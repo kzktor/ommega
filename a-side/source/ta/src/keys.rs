@@ -50,7 +50,6 @@ pub enum PreparedKeyGeneration {
 /// Owns the inputs to the relay call so KeyMint can release its TA lock while waiting.
 pub struct RemoteKeyGeneration {
     key_params: Vec<KeyParam>,
-    attestation_key: Option<AttestationKey>,
     alias: String,
     cert_serial: Option<Vec<u8>>,
     request_params: device::RemoteAttestParams,
@@ -562,12 +561,7 @@ impl crate::KeyMintTa {
             self.imp.rng.fill_bytes(&mut challenge);
             params.push(KeyParam::AttestationChallenge(challenge));
         }
-        let pending = self.prepare_remote_key_generation(
-            params,
-            attestation_key,
-            remote_issuer,
-            auto_challenge,
-        )?;
+        let pending = self.prepare_remote_key_generation(params, remote_issuer, auto_challenge)?;
         Ok(PreparedKeyGeneration::Remote(Box::new(pending)))
     }
 
@@ -736,7 +730,6 @@ impl crate::KeyMintTa {
     fn prepare_remote_key_generation(
         &mut self,
         params: Vec<KeyParam>,
-        attestation_key: Option<AttestationKey>,
         remote_issuer: Option<device::RemoteAttestationKey>,
         synthetic_challenge: bool,
     ) -> Result<RemoteKeyGeneration, Error> {
@@ -773,7 +766,6 @@ impl crate::KeyMintTa {
 
         Ok(RemoteKeyGeneration {
             key_params: params,
-            attestation_key,
             alias,
             cert_serial: effective_serial,
             request_params: remote_params,
